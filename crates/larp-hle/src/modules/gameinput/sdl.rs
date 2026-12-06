@@ -78,6 +78,45 @@ const BUTTONS: [(c_int, u32); 15] = [
     (14, RIGHT),
     (20, VIEW), // touchpad click
 ];
+/// The face buttons by position: the first four of [`BUTTONS`].
+const POSITIONAL: [u32; 4] = [A, B, X, Y];
+
+/// `LARP_PAD_LABELS=1`: a pad's face buttons go to the title by the letter
+/// printed on them (SDL's `SDL_GamepadButtonLabel`), not by position. On a
+/// Nintendo pad A is east and B south, so by position the button marked A
+/// is the title's B; by label it is its A (X and Y likewise). Pads whose
+/// buttons carry shapes (PlayStation) or no known label keep positions.
+fn by_label() -> bool {
+    std::env::var("LARP_PAD_LABELS").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+}
+
+/// Our bits for the face buttons at SDL's south, east, west and north.
+fn faces(api: &Api, gamepad: Gamepad) -> [u32; 4] {
+    if !by_label() {
+        return POSITIONAL;
+    }
+    // `SDL_GamepadButtonLabel`: 1 A, 2 B, 3 X, 4 Y (5-8 the PlayStation shapes).
+    // SAFETY: an open gamepad and SDL's button numbers.
+    let labels: [c_int; 4] =
+        std::array::from_fn(|i| unsafe { (api.get_gamepad_button_label)(gamepad, BUTTONS[i].0) });
+    let bits = labels.map(|label| match label {
+        1 => Some(A),
+        2 => Some(B),
+        3 => Some(X),
+        4 => Some(Y),
+        _ => None,
+    });
+    // Only a full set of the four letters, each once.
+    let mut seen = 0;
+    for bit in bits.iter().flatten() {
+        seen |= bit;
+    }
+    match bits {
+        [Some(s), Some(e), Some(w), Some(n)] if seen == A | B | X | Y => [s, e, w, n],
+        _ => POSITIONAL,
+    }
+}
+
 /// `SDL_GamepadAxis`: left x and y, right x and y, left and right trigger.
 const AXES: usize = 6;
 
@@ -136,6 +175,7 @@ api! {
     gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
     get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
     get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
+    get_gamepad_button_label: c"SDL_GetGamepadButtonLabel" => unsafe extern "C" fn(Gamepad, c_int) -> c_int,
     get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
     rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
 }
@@ -321,6 +361,8 @@ struct Pad {
     id: u32,
     gamepad: Gamepad,
     name: String,
+    /// Our bits for its face buttons at south, east, west and north.
+    faces: [u32; 4],
     raw: Raw,
     /// The speeds being held, and when they were last sent.
     rumble: Option<((u16, u16), Instant)>,
@@ -333,19 +375,28 @@ struct Raw {
     axes: [i16; AXES],
 }
 
-fn buttons_from(mut pressed: impl FnMut(c_int) -> bool) -> u32 {
+/// Our button bits with the face buttons by position.
+#[cfg(test)]
+fn buttons_from(pressed: impl FnMut(c_int) -> bool) -> u32 {
+    buttons_with(&POSITIONAL, pressed)
+}
+
+/// Our button bits, the face buttons (the first four of [`BUTTONS`]) taken
+/// from `faces` (see [`faces`]).
+fn buttons_with(faces: &[u32; 4], mut pressed: impl FnMut(c_int) -> bool) -> u32 {
     BUTTONS
         .iter()
-        .filter(|&&(button, _)| pressed(button))
-        .fold(0, |all, (_, bit)| all | bit)
+        .enumerate()
+        .filter(|&(_, &(button, _))| pressed(button))
+        .fold(0, |all, (i, &(_, bit))| all | faces.get(i).copied().unwrap_or(bit))
 }
 
 impl Raw {
-    fn read(api: &Api, gamepad: Gamepad) -> Raw {
+    fn read(api: &Api, gamepad: Gamepad, faces: &[u32; 4]) -> Raw {
         // SAFETY: an open gamepad and SDL's button and axis numbers.
         unsafe {
             Raw {
-                buttons: buttons_from(|button| (api.get_gamepad_button)(gamepad, button)),
+                buttons: buttons_with(faces, |button| (api.get_gamepad_button)(gamepad, button)),
                 axes: std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int)),
             }
         }
@@ -479,11 +530,16 @@ impl Thread<'_> {
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
             tracing::info!(slot, "host pads: connected: {name}");
-            let raw = Raw::read(&self.api, gamepad);
+            let faces = faces(&self.api, gamepad);
+            if faces != POSITIONAL {
+                tracing::info!(slot, "host pads: {name}: face buttons by their printed letters (LARP_PAD_LABELS)");
+            }
+            let raw = Raw::read(&self.api, gamepad, &faces);
             self.pads[slot] = Some(Pad {
                 id,
                 gamepad,
                 name,
+                faces,
                 raw,
                 rumble: None,
             });
@@ -503,7 +559,7 @@ impl Thread<'_> {
             let Some(pad) = pad else {
                 continue;
             };
-            let raw = Raw::read(&self.api, pad.gamepad);
+            let raw = Raw::read(&self.api, pad.gamepad, &pad.faces);
             if raw != pad.raw {
                 pad.raw = raw;
                 self.changes[slot] = self.changes[slot].wrapping_add(1);
