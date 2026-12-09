@@ -34,6 +34,7 @@ mod sdl;
 mod stats;
 #[cfg(any(windows, test))]
 mod touchpad;
+mod trigger_keys;
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {
@@ -1014,6 +1015,8 @@ impl State {
             mouse::discard_motion();
         }
         let typed = if mapped { fallback(&keys) } else { PadState::default() };
+        // Precision trigger keys (LARP_TRIGGER_KEYS) work whether or not the keyboard is mapped.
+        let trigger_levels = trigger_keys::levels(&keys);
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
@@ -1023,7 +1026,7 @@ impl State {
             // stand-in is gone, so a title waiting on "its" pad (at its
             // start screen) never heard the keyboard.
             let keys = self.taps[slot].poll(typed, capture && pad.is_some(), now);
-            let pad = pad.map(|p| with_keys(p, &keys));
+            let pad = pad.map(|p| trigger_keys::apply(with_keys(p, &keys), trigger_levels));
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);

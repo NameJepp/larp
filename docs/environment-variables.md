@@ -27,6 +27,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `LARP_*` v
 | Variable | Values | Default | Description |
 |---|---|---|---|
 | `LARP_CONTROLS` | `auto`, `mnk`, `pad` | `auto` | `mnk` forces PC Mouse & Keyboard mode; `pad` disables Raw Input mouse capture; `auto` uses KB+M until a gamepad is used. |
+| `LARP_TRIGGER_KEYS` | `lt:NUM1=0.25,NUM2=0.5,NUM3=0.75` (groups `lt:` / `rt:` split by `;`, keys named as in `controls.ini`, levels 0–1) | off | Precision trigger keys: while a listed key is held, that trigger is at least its level on every pad, also while a controller is in use. For pads whose triggers are only on or off (Switch Pro ZL / ZR). The highest held level wins, and the pad's own trigger wins when it is further down. A bad value is ignored with a warning in the log. |
 | `LARP_SDL_PATH` | Folder containing `SDL3.dll` | Folder containing `larp.exe` | Sets where the optional SDL controller backend looks for its DLL. See the [controller guide](controls-and-input.md) for SDL and native DualSense support. |
 | `LARP_CONTROLS_INI` | `<path>` | unset (searched) | Explicit `controls.ini` to load. Unset, it is searched at the Larp root and in `data\7952987A\`, beside `larp.exe`, then in the working directory. |
 | `LARP_MOUSE_SENS` | float (e.g. `1.0`, `1.5`) | `1.0` | Mouse look sensitivity multiplier (can also be set in `controls.ini`). |
